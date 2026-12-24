@@ -128,6 +128,10 @@ def _settings_from(raw: dict[str, Any]) -> Settings:
     return settings
 
 
+_PEEK_ATTEMPTS = 5
+_PEEK_DELAY = 0.05
+
+
 class SettingsStore:
     """Loads and saves one settings file. Thread-safe."""
 
@@ -160,6 +164,21 @@ class SettingsStore:
                 return Settings()
             self._remember_format(raw)
             return _settings_from(raw)
+
+    def peek(self) -> Settings:
+        """For another process: read only, and raise instead of guessing defaults."""
+        for attempt in range(_PEEK_ATTEMPTS):
+            if attempt:
+                time.sleep(_PEEK_DELAY)
+            try:
+                raw = json.loads(self.path.read_bytes().decode("utf-8-sig"))
+            except FileNotFoundError:
+                return Settings()
+            except (OSError, ValueError, RecursionError):
+                continue  # Windows refuses for a moment while the file is being replaced
+            if isinstance(raw, dict):
+                return _settings_from(raw)
+        raise HongTermError("INTERNAL", f"Cannot read the settings in {self.path}")
 
     def save(self, settings: Settings) -> None:
         """Replace the file atomically, or raise HongTermError and leave the old file intact."""

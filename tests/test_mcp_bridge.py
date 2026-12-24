@@ -96,7 +96,7 @@ async def test_calls_work_again_after_the_application_was_restarted(app: App) ->
         assert await call(ai, "list_sessions") == {"sessions": []}
 
 
-async def test_a_connection_that_breaks_during_a_call_is_a_coded_error() -> None:
+async def test_another_program_on_the_port_is_not_taken_for_a_lost_call() -> None:
     async def hang_up(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         writer.close()
 
@@ -104,8 +104,26 @@ async def test_a_connection_that_breaks_during_a_call_is_a_coded_error() -> None
     port = server.sockets[0].getsockname()[1]
     async with server, Client(Bridge(lambda: port, lambda: "secret-token")) as ai:
         result = await call(ai, "list_sessions")
-    assert result["error"]["code"] == "CONNECTION_LOST"
+    assert result["error"]["code"] == "NOT_RUNNING"
     assert "secret-token" not in str(result)
+
+
+async def test_a_connection_that_breaks_during_a_call_is_a_coded_error(app: App) -> None:
+    session = await app.manager.open(DemoConfig())
+    async with Client(app.bridge()) as ai:
+        waiting = asyncio.create_task(call(ai, "wait_for_text", session_id=session.id, text="never"))
+        async with asyncio.timeout(WAIT):
+            while not (app.service._server and app.service._gate and app.service._gate._calls):
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(0.3)  # the handshake is over and the tool is waiting
+            app.service._server.drop_connections()
+        assert (await waiting)["error"]["code"] == "CONNECTION_LOST"
+
+
+async def test_a_missing_token_is_not_reported_as_not_running(app: App) -> None:
+    app.token = None
+    async with Client(app.bridge()) as ai:
+        assert (await call(ai, "list_sessions"))["error"]["code"] == "UNAUTHORIZED"
 
 
 async def test_a_cancelled_call_releases_the_session(app: App) -> None:

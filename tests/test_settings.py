@@ -183,3 +183,29 @@ def test_unwritable_directory_is_reported(tmp_path: Path) -> None:
     blocker.write_text("x")
     with pytest.raises(HongTermError):
         SettingsStore(blocker / "settings.json").save(Settings())
+
+
+def test_peek_never_changes_an_unusable_file_and_never_guesses(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text('{"mcp_port": 9999,}', encoding="utf-8")
+    with pytest.raises(HongTermError):
+        SettingsStore(path).peek()
+    assert [item.name for item in tmp_path.iterdir()] == ["settings.json"]
+
+
+def test_peek_waits_until_the_file_is_readable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text('{"mcp_port": 9999}', encoding="utf-8")
+    read, refused = Path.read_bytes, [PermissionError(), PermissionError()]
+
+    def busy_at_first(self: Path) -> bytes:
+        if refused:
+            raise refused.pop()
+        return read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", busy_at_first)
+    assert SettingsStore(path).peek().mcp_port == 9999
+
+
+def test_peek_without_a_file_gives_defaults(tmp_path: Path) -> None:
+    assert SettingsStore(tmp_path / "settings.json").peek() == Settings()

@@ -17,6 +17,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.server.mcpserver import Context
 from mcp_types import CallToolResult, Implementation
 
+from hongterm.core.models import HongTermError
 from hongterm.mcp_server.service import HOST, PATH
 from hongterm.mcp_server.tools import ToolContext, ToolServer, error_result
 from hongterm.storage.secrets import MCP_TOKEN, SecretStore
@@ -29,7 +30,11 @@ _READ_TIMEOUT = 60.0  # the application sends a keep-alive every 15 s during lon
 
 _NOT_RUNNING = (
     "HongTerm is not reachable. Ask the user to start HongTerm and to check that "
-    "the MCP server is enabled there, then try again."
+    "the MCP server is enabled there and shows no error, then try again."
+)
+_NO_TOKEN = (
+    "HongTerm's access token cannot be read from Windows Credential Manager. "
+    "Ask the user to restart HongTerm."
 )
 _BAD_TOKEN = "HongTerm refused the stored access token. Ask the user to restart HongTerm."
 _LOST = (
@@ -51,10 +56,16 @@ class Bridge(ToolServer):
         self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
     ) -> CallToolResult:
         # Read for every call, so that a new port, a rotated token or a restart needs no action.
-        port, token = await asyncio.to_thread(lambda: (self._port(), self._token()))
-        if not token or not await _listening(port):
+        try:
+            port, token = await asyncio.to_thread(lambda: (self._port(), self._token()))
+        except HongTermError as exc:
+            return error_result(exc.code, exc.message)
+        if not await _listening(port):
             return error_result("NOT_RUNNING", _NOT_RUNNING)
+        if not token:
+            return error_result("UNAUTHORIZED", _NO_TOKEN)
         statuses: list[int] = []
+        sent = False
 
         async def note_status(response: httpx2.Response) -> None:
             statuses.append(response.status_code)
@@ -71,11 +82,14 @@ class Bridge(ToolServer):
                 async with Client(
                     transport, client_info=_caller(context), validate_tool_results=False
                 ) as client:
+                    sent = True
                     return await client.call_tool(name, arguments)
         except Exception:
             if 401 in statuses:
                 return error_result("UNAUTHORIZED", _BAD_TOKEN)
             logger.warning("Call to HongTerm failed", exc_info=True)  # on stderr
+            if not sent:  # not HongTerm, or it is just shutting down
+                return error_result("NOT_RUNNING", _NOT_RUNNING)
             return error_result("CONNECTION_LOST", _LOST)
 
 
@@ -98,7 +112,7 @@ async def _listening(port: int) -> bool:
 def main() -> None:
     secrets = SecretStore()
     bridge = Bridge(
-        port=lambda: SettingsStore().load().mcp_port,
+        port=lambda: SettingsStore().peek().mcp_port,
         token=lambda: secrets.get(MCP_TOKEN),
     )
     try:

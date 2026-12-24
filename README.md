@@ -9,24 +9,55 @@ A desktop terminal for UART, SSH and Telnet that you and an AI agent use **in th
 
 Status: version 0.1, not yet tested on a real UART. See [PLAN.md](PLAN.md) for the plan and hardware checklist, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 
-## Install
+## Install the application and MCP server with uv tool
 
-Requires Windows 10/11, [uv](https://docs.astral.sh/uv/) and Git. uv downloads a suitable Python when needed.
-
-```powershell
-uv tool install git+https://github.com/wichayen/HongTerm   # update later with: uv tool upgrade hongterm
-```
-
-From a copy of this repository, `uv tool install --editable .` follows your changes.
-
-This installs two commands:
+One installation gives you both commands:
 
 | Command | Purpose |
 |---|---|
 | `hongterm` | The application. It must be running for the AI to use it |
-| `hongterm-mcp` | MCP server for AI clients (stdio). It passes calls on to the application |
+| `hongterm-mcp` | The MCP server that your AI client starts (stdio). It passes calls on to the application |
 
-For development, use a virtual environment instead (Python 3.12 or newer):
+**1. Prerequisites:** Windows 10/11, [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git. uv downloads a suitable Python when needed.
+
+**2. Install:**
+
+```powershell
+uv tool install git+https://github.com/wichayen/HongTerm
+```
+
+If the commands are not found afterwards, run `uv tool update-shell`, then open a new terminal and restart the AI client.
+
+**3. Start the application** and leave it open. The first start creates the access token that `hongterm-mcp` uses.
+
+```powershell
+hongterm --demo   # with the simulated board; leave out --demo for normal use
+```
+
+**4. Register the MCP server** in your AI client. For Claude Code:
+
+```powershell
+claude mcp add --scope user hongterm -- hongterm-mcp
+claude mcp get hongterm   # should show "Connected"
+```
+
+For other clients, see [Connect an AI client](#connect-an-ai-client).
+
+**5. Try it:** open a new session in the AI client and ask *"Use hongterm to list the open sessions, then run `uname -a`"*. Click **Allow** in HongTerm when it asks.
+
+### Update or remove
+
+Close HongTerm and the AI client first, because Windows cannot replace running programs.
+
+```powershell
+uv tool upgrade hongterm              # update
+uv tool uninstall hongterm            # remove
+claude mcp remove hongterm -s user    # remove the entry from Claude Code
+```
+
+### Development
+
+From a copy of this repository, `uv tool install --editable .` installs commands that follow your changes. To run the tests, use a virtual environment (Python 3.12 or newer):
 
 ```powershell
 python -m venv .venv
@@ -46,7 +77,7 @@ Settings, SSH host keys, logs and the program's own log are in `%APPDATA%\HongTe
 
 ## Connect an AI client
 
-Start HongTerm once, then register the command `hongterm-mcp`. It reads the token from Windows Credential Manager, so there is nothing to copy.
+Install HongTerm with uv tool and start it once, as described above. Then register the command `hongterm-mcp`. It reads the token from Windows Credential Manager, so there is nothing to copy.
 
 Claude Code:
 
@@ -75,6 +106,9 @@ Most other clients:
 ```
 
 If HongTerm is closed, the tools answer `NOT_RUNNING`. They work again as soon as it is started. Any program running under your Windows account can use this command, so keep the `ASK` mode on systems that matter.
+
+- If you use `HONGTERM_HOME`, set it for `hongterm-mcp` too, for example `claude mcp add --scope user hongterm -e HONGTERM_HOME=<folder> -- hongterm-mcp`.
+- On a PC shared with other Windows accounts, a program of another account could take HongTerm's port while HongTerm is closed and receive the token. If in doubt, use **Rotate token...** in the MCP server panel.
 
 ### Over HTTP, without the command
 
